@@ -4,6 +4,15 @@ Turn an old Mac plugged into a TV into a lightweight streaming box with an Apple
 
 把接電視的舊 Mac 變成看片機：Apple TV 風格首頁、一次只開一個網站、回首頁就釋放記憶體，手機當遙控器。單一 Swift 檔，不用 Xcode 專案，Intel 和 Apple 晶片都能跑（macOS 12 以上）。
 
+## Screenshots
+
+<p>
+<img src="screenshots/home.jpg" width="68%" alt="Home screen">
+<img src="screenshots/remote.jpg" width="28%" alt="Phone remote">
+</p>
+
+Home screen (backdrop and site icons are your own images, see below) and the phone remote.
+
 ## Features
 
 - tvOS-style home: large backdrop, frosted dock, "continue watching" row with snapshots
