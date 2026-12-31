@@ -12,7 +12,7 @@ struct Site { let name: String; let sub: String; let url: String; let colors: [N
 let BUILTIN: [Site] = [
     Site(name: "愛爾達", sub: "ELTA TV", url: "https://eltaott.tv/", colors: [NSColor(red: 0.04, green: 0.33, blue: 0.75, alpha: 1), NSColor(red: 0.02, green: 0.16, blue: 0.42, alpha: 1)], tv: false),
     Site(name: "NETFLIX", sub: "Netflix", url: "https://www.netflix.com/browse", colors: [NSColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 1), NSColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1)], tv: false),
-    Site(name: "YouTube", sub: "YouTube", url: "https://www.youtube.com/", colors: [NSColor(red: 0.95, green: 0.10, blue: 0.10, alpha: 1), NSColor(red: 0.62, green: 0.02, blue: 0.02, alpha: 1)], tv: false),
+    Site(name: "YouTube", sub: "電視版", url: "https://www.youtube.com/tv", colors: [NSColor(red: 0.95, green: 0.10, blue: 0.10, alpha: 1), NSColor(red: 0.62, green: 0.02, blue: 0.02, alpha: 1)], tv: true),
     Site(name: "Spotify", sub: "網頁播放器", url: "https://open.spotify.com/", colors: [NSColor(red: 0.11, green: 0.73, blue: 0.33, alpha: 1), NSColor(red: 0.07, green: 0.09, blue: 0.08, alpha: 1)], tv: false),
     Site(name: "StreetVoice", sub: "街聲", url: "https://streetvoice.com/", colors: [NSColor(red: 1.0, green: 0.35, blue: 0.37, alpha: 1), NSColor(red: 0.62, green: 0.12, blue: 0.15, alpha: 1)], tv: false),
     Site(name: "Apple Music", sub: "網頁播放器", url: "https://music.apple.com/", colors: [NSColor(red: 0.98, green: 0.24, blue: 0.35, alpha: 1), NSColor(red: 0.55, green: 0.05, blue: 0.20, alpha: 1)], tv: false),
@@ -34,6 +34,28 @@ func continueItems() -> [Site] {
     }
 }
 let SAFARI_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Safari/605.1.15"
+// YouTube 電視版要電視的 UA 才會給大字、方向鍵操作的介面
+// 2026-12-05 舊的 Tizen 6.0（Chrome 69）會被 YouTube 判成「不再完整支援」，改成 2024 年款三星電視（Tizen 8.0）
+let TV_UA = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36 (KHTML, like Gecko) 108.0.5359.1/8.0 TV Safari/537.36"
+
+// YouTube 電視版：藏掉「這部裝置不再完整支援 YouTube」提示（只是提醒條，不影響播放）
+let HIDE_YT_DEPRECATION_JS = """
+(function () {
+  const KEY = ['不再完整支援', '不再支援 YouTube', 'no longer fully supports', 'no longer supports YouTube'];
+  function sweep() {
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    let n; while ((n = walker.nextNode())) {
+      const t = n.nodeValue || ''; if (!KEY.some(k => t.indexOf(k) >= 0)) continue;
+      // 往上找到包住整條提示的框：字數不多（只有提示本身）的最外層
+      let el = n.parentElement, box = el;
+      while (el && el.parentElement && (el.parentElement.innerText || '').length < 120) { el = el.parentElement; box = el; }
+      if (box && box.style.display !== 'none') box.style.display = 'none';
+    }
+  }
+  new MutationObserver(sweep).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  setInterval(sweep, 2000); sweep();
+})();
+"""
 
 // 「像電視版」：方向鍵在網頁按鈕間跳、白框焦點、Enter 點擊；隱藏雜訊
 // Netflix 播放診斷：記錄錯誤、影片事件、版權保護（EME）支援，原生端定時讀 window.__tvdiag
@@ -225,7 +247,7 @@ final class Tile: NSView {
         } else {
             let g = CAGradientLayer(); g.colors = s.colors.map { $0.cgColor }; g.startPoint = CGPoint(x: 0, y: 1); g.endPoint = CGPoint(x: 1, y: 0)
             card.addSublayer(g); g.name = "grad"
-            for (t, txt, size, w) in [(title, s.name, 40.0, NSFont.Weight.black), (sub, s.sub, 17.0, NSFont.Weight.medium)] {
+            for (t, txt, size, w) in [(title, s.name, s.name.count > 6 ? 25.0 : 40.0, NSFont.Weight.black), (sub, s.sub, 17.0, NSFont.Weight.medium)] {
                 t.string = NSAttributedString(string: txt, attributes: [.font: NSFont.systemFont(ofSize: size, weight: w), .foregroundColor: NSColor.white])
                 t.alignmentMode = .center; t.contentsScale = 2; card.addSublayer(t)
             }
@@ -474,7 +496,7 @@ final class Home: NSView {
         guard let l = v.layer else { return }
         l.removeAnimation(forKey: "kb")
         let a = CABasicAnimation(keyPath: "transform"); a.fromValue = CATransform3DIdentity
-        a.toValue = CATransform3DMakeScale(1.08, 1.08, 1); a.duration = 24; a.autoreverses = true; a.repeatCount = .infinity
+        a.toValue = CATransform3DMakeScale(1.08, 1.08, 1); a.duration = 24; a.fillMode = .forwards; a.isRemovedOnCompletion = false   // 只推一次就停：無限循環會讓舊 Mac 一直重畫、變熱
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         l.anchorPoint = CGPoint(x: 0.5, y: 0.5); l.position = CGPoint(x: v.frame.midX, y: v.frame.midY)
         l.add(a, forKey: "kb")
@@ -513,11 +535,109 @@ final class Home: NSView {
     func toggleInfo() { NSAnimationContext.runAnimationGroup { $0.duration = 0.2; info.animator().alphaValue = info.alphaValue > 0 ? 0 : 1 } }
 }
 
+// ---------- AirPlay 正在播放：手機 AirPlay 到這台時蓋在首頁上（選用，要設定 air.url）----------
+// 資料來自 airplay/airplay_info.py（/api/air），它讀 shairport-sync 的歌曲資訊管道
+// 畫面是靜態的（沒有進度條、沒有動畫），換歌時才重畫一次，省 CPU
+final class AirView: NSView {
+    private let bg = NSView(), shade = NSView(), cover = NSView(), coverImg = CALayer()
+    private let srcL = NSTextField(labelWithString: "")
+    private let titleL = NSTextField(labelWithString: ""), artistL = NSTextField(labelWithString: "")
+    private let pills = NSStackView(), airPill = NSVisualEffectView(), clockPill = NSVisualEffectView()
+    private let airL = NSTextField(labelWithString: "AirPlay"), clockL = NSTextField(labelWithString: "")
+    var onDismiss: (() -> Void)?
+    override init(frame: NSRect) {
+        super.init(frame: frame); wantsLayer = true; layer?.backgroundColor = NSColor.black.cgColor
+        bg.wantsLayer = true; bg.layer?.contentsGravity = .resizeAspectFill; bg.layer?.masksToBounds = true; addSubview(bg)
+        shade.wantsLayer = true
+        let g = CAGradientLayer()
+        g.colors = [NSColor(white: 0, alpha: 0.65).cgColor, NSColor(white: 0, alpha: 0.25).cgColor, NSColor(white: 0, alpha: 0.1).cgColor]
+        g.locations = [0, 0.55, 1]; g.startPoint = CGPoint(x: 0, y: 0.5); g.endPoint = CGPoint(x: 1, y: 0.5)
+        shade.layer?.addSublayer(g); addSubview(shade)
+        // 外層負責陰影、內層負責圓角（同一層做圓角會把陰影切掉）
+        cover.wantsLayer = true
+        coverImg.contentsGravity = .resizeAspectFill; coverImg.cornerRadius = 14; coverImg.masksToBounds = true
+        cover.layer?.addSublayer(coverImg)
+        cover.shadow = { let s = NSShadow(); s.shadowBlurRadius = 40; s.shadowOffset = NSSize(width: 0, height: -20); s.shadowColor = NSColor(white: 0, alpha: 0.55); return s }()
+        addSubview(cover)
+        srcL.font = .systemFont(ofSize: 18, weight: .semibold); srcL.textColor = NSColor(white: 1, alpha: 0.7)
+        titleL.font = .systemFont(ofSize: 52, weight: .bold); titleL.textColor = .white
+        artistL.font = .systemFont(ofSize: 26, weight: .medium); artistL.textColor = NSColor(white: 1, alpha: 0.75)
+        for l in [titleL, artistL] { l.lineBreakMode = .byTruncatingTail; l.maximumNumberOfLines = 2; l.cell?.wraps = true; l.cell?.truncatesLastVisibleLine = true }
+        for l in [srcL, titleL, artistL] { addSubview(l) }
+        for (p, l) in [(airPill, airL), (clockPill, clockL)] {
+            p.material = .hudWindow; p.blendingMode = .withinWindow; p.state = .active; p.wantsLayer = true; p.layer?.cornerRadius = 18
+            l.font = .systemFont(ofSize: 19, weight: .semibold); l.textColor = .white; p.addSubview(l); pills.addArrangedSubview(p)
+        }
+        pills.orientation = .horizontal; pills.spacing = 10; addSubview(pills)
+        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clicked)))
+        tick()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc func clicked() { onDismiss?() }
+    func tick() { let f = DateFormatter(); f.dateFormat = "HH:mm"; clockL.stringValue = f.string(from: Date()); needsLayout = true }
+    func show(title: String, artist: String, album: String, from: String, image: NSImage?) {
+        srcL.stringValue = from.isEmpty ? "播放到 \(App.AIR_NAME)" : "從 \(from) 播放到 \(App.AIR_NAME)"
+        titleL.stringValue = title
+        artistL.stringValue = [artist, album].filter { !$0.isEmpty }.joined(separator: " — ")
+        coverImg.contents = image
+        coverImg.backgroundColor = NSColor(white: 0.2, alpha: 1).cgColor
+        bg.layer?.contents = image.flatMap { AirView.blurred($0) }
+        tick()
+    }
+    // 封面縮小後再模糊，當作背景顏色（只在換歌時算一次）
+    static func blurred(_ img: NSImage) -> CGImage? {
+        guard let t = img.tiffRepresentation, let ci = CIImage(data: t) else { return nil }
+        let small = ci.transformed(by: CGAffineTransform(scaleX: 96 / max(ci.extent.width, 1), y: 96 / max(ci.extent.height, 1)))
+        let out = small.clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 18])
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.1, kCIInputBrightnessKey: -0.22])
+            .cropped(to: small.extent)
+        return CIContext(options: [.useSoftwareRenderer: false]).createCGImage(out, from: out.extent)
+    }
+    override func layout() {
+        super.layout()
+        let W = bounds.width, H = bounds.height, s = H / 720
+        bg.frame = bounds.insetBy(dx: -60 * s, dy: -60 * s); shade.frame = bounds; shade.layer?.sublayers?.forEach { $0.frame = bounds }
+        let c = 430 * s
+        cover.frame = NSRect(x: W - 96 * s - c, y: H - 110 * s - c, width: c, height: c)
+        CATransaction.begin(); CATransaction.setDisableActions(true); coverImg.frame = cover.bounds; coverImg.cornerRadius = 14 * s; CATransaction.commit()
+        titleL.font = .systemFont(ofSize: 52 * s, weight: .bold); artistL.font = .systemFont(ofSize: 26 * s, weight: .medium); srcL.font = .systemFont(ofSize: 18 * s, weight: .semibold)
+        let x = 84 * s, w = max(cover.frame.minX - x - 60 * s, 200)
+        artistL.preferredMaxLayoutWidth = w; titleL.preferredMaxLayoutWidth = w
+        let ah = artistL.sizeThatFits(NSSize(width: w, height: 400)).height
+        let th = titleL.sizeThatFits(NSSize(width: w, height: 400)).height
+        artistL.frame = NSRect(x: x, y: 150 * s, width: w, height: ah)
+        titleL.frame = NSRect(x: x, y: artistL.frame.maxY + 8 * s, width: w, height: th)
+        srcL.sizeToFit(); srcL.frame.origin = NSPoint(x: x, y: titleL.frame.maxY + 14 * s)
+        for (p, l) in [(airPill, airL), (clockPill, clockL)] {
+            l.sizeToFit(); let pw = l.frame.width + 36, ph: CGFloat = 38
+            p.frame.size = NSSize(width: pw, height: ph); l.frame.origin = NSPoint(x: 18, y: (ph - l.frame.height) / 2)
+            p.removeConstraints(p.constraints); p.widthAnchor.constraint(equalToConstant: pw).isActive = true; p.heightAnchor.constraint(equalToConstant: ph).isActive = true
+        }
+        let fs = pills.fittingSize
+        pills.frame = NSRect(x: W - 44 * s - fs.width, y: H - 34 * s - fs.height, width: fs.width, height: fs.height)
+    }
+}
+
 // ---------- 手機遙控器：同一個 Wi-Fi，手機開網址就能操作（要密碼）----------
 final class Remote {
     static let port: UInt16 = 8800
     static var diag: (() -> String)?
+    static var now: (() -> String)?   // 其他程式查「現在在看什麼」：/now（只限本機與 Tailscale）
     var listener: NWListener?; let pin: String; let handle: (String) -> Void
+    // 猜密碼限制：同一台裝置 10 分鐘內試錯 5 組不同的密碼，就擋 10 分鐘（手機一直送同一組舊密碼只算一次）
+    var wrong: [String: [String: Date]] = [:], blocked: [String: Date] = [:]
+    func check(_ p: String, _ peer: String) -> String? {
+        if peer.hasPrefix("127.") { return p == pin ? nil : "badpin" }   // 這台自己不擋
+        let who = peer.contains(":") ? "v6" : String(peer.split(separator: "%").first ?? "?"), now = Date()
+        if let t = blocked[who] { if now < t { return "錯太多次，10 分鐘後再試" }; blocked[who] = nil; wrong[who] = nil }
+        if p == pin { wrong[who] = nil; return nil }
+        if p.isEmpty { return "badpin" }
+        var w = (wrong[who] ?? [:]).filter { now.timeIntervalSince($0.value) < 600 }
+        w[p] = now; wrong[who] = w
+        if w.count >= 5 { blocked[who] = now.addingTimeInterval(600) }
+        return "badpin"
+    }
     init(pin: String, handle: @escaping (String) -> Void) { self.pin = pin; self.handle = handle }
     // Tailscale 位址（100.64–127.x.x）：不在同一個 Wi-Fi 也能遙控
     static func tsURL() -> String? {
@@ -587,23 +707,25 @@ final class Remote {
                 }
                 return
             }
-            if path.hasPrefix("/diag") {
+            if path.hasPrefix("/now") {
+                body = tsPeer || peer.hasPrefix("127.") ? (Remote.now?() ?? "{}") : "{}"; type = "application/json; charset=utf-8"
+            } else if path.hasPrefix("/diag") {
                 body = tsPeer || peer.hasPrefix("127.") ? (Remote.diag?() ?? "") : "only tailscale"; type = "text/plain; charset=utf-8"
             } else if path.hasPrefix("/s?") {
                 let q = URLComponents(string: "http://x" + path)?.queryItems ?? []
                 let t = q.first { $0.name == "q" }?.value ?? "", p = q.first { $0.name == "p" }?.value ?? ""
-                if p == self.pin { self.handle("search:" + t); body = "ok" } else { body = "badpin" }
-                type = "text/plain"
+                body = self.check(p, peer) ?? "ok"; if body == "ok" { self.handle("search:" + t) }
+                type = "text/plain; charset=utf-8"
             } else if path.hasPrefix("/t?") {
                 let q = URLComponents(string: "http://x" + path)?.queryItems ?? []
                 let t = q.first { $0.name == "s" }?.value ?? "", p = q.first { $0.name == "p" }?.value ?? ""
-                if p == self.pin { self.handle("text:" + t); body = "ok" } else { body = "badpin" }
-                type = "text/plain"
+                body = self.check(p, peer) ?? "ok"; if body == "ok" { self.handle("text:" + t) }
+                type = "text/plain; charset=utf-8"
             } else if path.hasPrefix("/k?") {
                 let q = URLComponents(string: "http://x" + path)?.queryItems ?? []
                 let key = q.first { $0.name == "k" }?.value ?? "", p = q.first { $0.name == "p" }?.value ?? ""
-                if p == self.pin { self.handle(key); body = "ok" } else { body = "badpin" }
-                type = "text/plain"
+                body = self.check(p, peer) ?? "ok"; if body == "ok" { self.handle(key) }
+                type = "text/plain; charset=utf-8"
             }
             let b = Data(body.utf8)
             let head = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(b.count)\r\nConnection: close\r\n\r\n"
@@ -709,6 +831,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in self?.memoryGuard() }
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.pullDiag() }
         Remote.diag = { [weak self] in self?.diagText() ?? "" }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.pullNow() }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.pullAir() }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in App.restCursor() }
+        Remote.now = { [weak self] in
+            var out = "{}"
+            let get = { out = self?.nowJSON() ?? "{}" }
+            if Thread.isMainThread { get() } else { DispatchQueue.main.sync(execute: get) }
+            return out
+        }
         win.contentView = home; win.makeKeyAndOrderFront(nil); win.makeFirstResponder(home)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.moveToTV(force: true) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if !self.win.styleMask.contains(.fullScreen), let v = NSScreen.main?.visibleFrame { self.win.setFrame(v, display: true) } }
@@ -721,6 +852,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         win.acceptsMouseMovedEvents = true
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self = self else { return e }
+            if self.web == nil, self.airView != nil { self.dismissAir(); return nil }   // AirPlay 畫面：按任何鍵收起
             if e.keyCode == 53 && self.web != nil {      // Esc 回首頁（網頁本身全螢幕時先讓網頁處理）
                 if self.win.firstResponder is WKWebView, self.isVideoFullscreen() { return e }
                 self.goHome(); return nil
@@ -751,15 +883,18 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     }
     func isVideoFullscreen() -> Bool { false }
     func open(_ s: Site) {
+        if airView != nil { dismissAir() }
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()                       // 登入狀態會記住
         cfg.mediaTypesRequiringUserActionForPlayback = []
         if #available(macOS 12.3, *) { cfg.preferences.isElementFullscreenEnabled = true }
-        cfg.userContentController.addUserScript(WKUserScript(source: TVNAV_JS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        if s.tv { cfg.userContentController.addUserScript(WKUserScript(source: HIDE_YT_DEPRECATION_JS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)) }
+        else { cfg.userContentController.addUserScript(WKUserScript(source: TVNAV_JS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)) }
         if !s.tv { cfg.applicationNameForUserAgent = "Version/16.6 Safari/605.1.15" }
         if s.name == "NETFLIX" { cfg.userContentController.addUserScript(WKUserScript(source: DIAG_JS, injectionTime: .atDocumentStart, forMainFrameOnly: false)) }
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
         let w = WKWebView(frame: home.bounds, configuration: cfg)
+        if s.tv { w.customUserAgent = TV_UA } else { cfg.applicationNameForUserAgent = "Version/16.6 Safari/605.1.15" }
         if #available(macOS 13.3, *) { w.isInspectable = true }
         w.navigationDelegate = self; w.uiDelegate = self; w.allowsBackForwardNavigationGestures = true
         if #available(macOS 11.0, *), !s.tv { let z = UserDefaults.standard.double(forKey: "zoom." + s.url); w.pageZoom = z > 0 ? z : (ZOOM_DEFAULT[s.name] ?? 1.3) }
@@ -871,6 +1006,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         if k.hasPrefix("search:") { search(String(k.dropFirst(7))); return }
         if k == "bksp" { sendKeyCode(51, "\u{8}"); return }
         if k.hasPrefix("mv:") || k.hasPrefix("wh:") || k == "click" { pointer(k); return }
+        if k.hasPrefix("open:") {   // 直接開某個網站，例如 open:YouTube
+            let name = String(k.dropFirst(5))
+            guard let site = allSites().first(where: { $0.name == name }) else { return }
+            if current?.name == name { return }
+            if web != nil { goHome(); DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.open(site) } } else { open(site) }
+            return
+        }
+        if web == nil, airView != nil, ["left", "right", "up", "down", "enter", "back", "home"].contains(k) { dismissAir(); return }
         if web == nil {
             switch k {
             case "left": home.move(to: home.idx - 1); case "right": home.move(to: home.idx + 1)
@@ -905,7 +1048,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     // 依目前網站直接打開搜尋結果；在首頁就用 YouTube 搜
     func search(_ q: String) {
         let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-        if web == nil, let yt = BUILTIN.first(where: { $0.name == "YouTube" }) { open(yt); DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.search(q) }; return }
+        if web == nil, let yt = BUILTIN.first(where: { $0.tv }) { open(yt); DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.search(q) }; return }
         guard let s = current, let w = web else { return }
         switch s.name {
         case "NETFLIX": w.load(URLRequest(url: URL(string: "https://www.netflix.com/search?q=\(enc)")!))
@@ -913,7 +1056,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         case "Apple Music": w.load(URLRequest(url: URL(string: "https://music.apple.com/tw/search?term=\(enc)")!))
         case "StreetVoice": w.load(URLRequest(url: URL(string: "https://streetvoice.com/search/?q=\(enc)")!))
         case "YouTube":
-            w.load(URLRequest(url: URL(string: "https://www.youtube.com/results?search_query=\(enc)")!))
+            w.load(URLRequest(url: URL(string: "https://www.youtube.com/tv#/search")!))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.typeText(q); self.sendKeyCode(36, "\r") }
         default: typeText(q); sendKeyCode(36, "\r")
         }
     }
@@ -1039,6 +1183,102 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         guard #available(macOS 11.0, *), let w = web, let s = current, !s.tv else { return }
         let z = reset ? (ZOOM_DEFAULT[s.name] ?? 1.3) : max(0.6, min(3.0, Double(w.pageZoom) + d))
         w.pageZoom = z; UserDefaults.standard.set(z, forKey: "zoom." + s.url); toast("大小 \(Int(z * 100))%")
+    }
+    // /now 用：目前開著的網站在播什麼。優先用網頁自己報給系統的媒體資訊（mediaSession），
+    // 再退回 Netflix 片名欄、og:title、頁面標題
+    var nowState = "", nowPos = 0.0, nowDur = 0.0, nowMeta: [String: String] = [:]
+    static let NOW_JS = """
+    (function(){var v=document.querySelector('video')||document.querySelector('audio');
+    var ms=navigator.mediaSession,m=ms&&ms.metadata,art='';
+    if(m&&m.artwork&&m.artwork.length){art=m.artwork[m.artwork.length-1].src||''}
+    var og=function(p){var e=document.querySelector('meta[property="'+p+'"]');return e?(e.content||''):''};
+    var nt=document.querySelector('[data-uia="video-title"]');
+    var st=v?(v.paused?'paused':'playing'):((ms&&ms.playbackState&&ms.playbackState!=='none')?ms.playbackState:'');
+    return [st,v?(v.currentTime||0):0,(v&&isFinite(v.duration))?v.duration:0,
+      m?(m.title||''):'',m?(m.artist||''):'',m?(m.album||''):'',art,og('og:title'),og('og:image'),
+      nt?nt.innerText.replace(/\\s*\\n+\\s*/g,' · '):'',document.title||''];})()
+    """
+    func pullNow() {
+        guard let w = web else { nowState = ""; nowPos = 0; nowDur = 0; nowMeta = [:]; return }
+        w.evaluateJavaScript(App.NOW_JS) { [weak self] r, _ in
+            let a = r as? [Any] ?? []
+            func str(_ i: Int) -> String { i < a.count ? (a[i] as? String ?? "") : "" }
+            func num(_ i: Int) -> Double { i < a.count ? ((a[i] as? NSNumber)?.doubleValue ?? 0) : 0 }
+            self?.nowState = str(0); self?.nowPos = num(1); self?.nowDur = num(2)
+            self?.nowMeta = ["m_title": str(3), "m_artist": str(4), "m_album": str(5), "m_art": str(6),
+                             "og_title": str(7), "og_image": str(8), "nf_title": str(9), "doc_title": str(10)]
+        }
+    }
+    func nowJSON() -> String {
+        let sites = allSites().map { $0.name }
+        guard let s = current, let w = web else {
+            guard let j = try? JSONSerialization.data(withJSONObject: ["sites": sites]), let t = String(data: j, encoding: .utf8) else { return "{}" }
+            return t
+        }
+        var d: [String: Any] = ["site": s.name, "title": cleanTitle(w.title ?? s.name), "url": w.url?.absoluteString ?? s.url, "state": nowState,
+                                "pos": Int(nowPos * 1000), "dur": Int(nowDur * 1000), "sites": sites]
+        for (k, v) in nowMeta where !v.isEmpty { d[k] = v }
+        guard let j = try? JSONSerialization.data(withJSONObject: d), let t = String(data: j, encoding: .utf8) else { return "{}" }
+        return t
+    }
+    // 影音盒在最前面、滑鼠 20 秒沒動沒按就藏起來；一動系統會自己顯示回來
+    static func restCursor() {
+        guard NSApp.isActive else { return }
+        let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .rightMouseDragged, .scrollWheel]
+        let idle = kinds.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
+        if idle >= 20 { NSCursor.setHiddenUntilMouseMoves(true) }
+    }
+    // ---------- AirPlay 正在播放 ----------
+    // 只在首頁時問（看網站時不打擾）；按任何鍵或點一下收起，同一首不再跳出，換歌才會再出現
+    var airView: AirView?, airShownKey = "", airDismissedKey = "", airCoverID = "", airFrom = "", airStopAt: Date?
+    // defaults write local.tvbox.app air.url http://127.0.0.1:8787　沒設定就不會去問
+    static let AIR_URL = UserDefaults.standard.string(forKey: "air.url") ?? ""
+    static let AIR_NAME = UserDefaults.standard.string(forKey: "air.name") ?? "這台 Mac"
+    func pullAir() {
+        guard !App.AIR_URL.isEmpty, web == nil, let u = URL(string: App.AIR_URL + "/api/air") else { return }
+        var r = URLRequest(url: u); r.timeoutInterval = 1.5
+        URLSession.shared.dataTask(with: r) { [weak self] d, _, _ in
+            let j = d.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            DispatchQueue.main.async { self?.airUpdate(j) }
+        }.resume()
+    }
+    func airUpdate(_ j: [String: Any]) {
+        guard web == nil else { return }
+        let playing = j["playing"] as? Bool ?? false, title = j["title"] as? String ?? ""
+        let artist = j["artist"] as? String ?? "", album = j["album"] as? String ?? "", cid = j["cover_id"] as? String ?? "", from = j["from"] as? String ?? ""
+        let key = title + "|" + artist
+        if !playing || title.isEmpty {
+            // 停了：等 6 秒（換歌中間會短暫停一下）再收起
+            if airView != nil { if airStopAt == nil { airStopAt = Date() } else if Date().timeIntervalSince(airStopAt!) > 6 { hideAir() } }
+            return
+        }
+        airStopAt = nil
+        if key == airDismissedKey { return }
+        if airView == nil {
+            let v = AirView(frame: home.bounds); v.autoresizingMask = [.width, .height]; v.alphaValue = 0
+            v.onDismiss = { [weak self] in self?.dismissAir() }
+            home.addSubview(v); airView = v
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.5; v.animator().alphaValue = 1 }
+            airShownKey = ""; airCoverID = ""
+        }
+        airView?.tick()
+        if key == airShownKey && cid == airCoverID && from == airFrom { return }
+        let show = { [weak self] (img: NSImage?) in
+            guard let self = self, let v = self.airView else { return }
+            v.show(title: title, artist: artist, album: album, from: from, image: img); self.airFrom = from; self.airShownKey = key; self.airCoverID = cid
+        }
+        guard !cid.isEmpty, let cu = URL(string: App.AIR_URL + "/api/aircover?i=" + cid) else { show(nil); return }
+        URLSession.shared.dataTask(with: cu) { d, _, _ in
+            let img = d.flatMap { NSImage(data: $0) }
+            DispatchQueue.main.async { show(img) }
+        }.resume()
+    }
+    func dismissAir() { airDismissedKey = airShownKey; hideAir() }
+    func hideAir() {
+        guard let v = airView else { return }
+        airView = nil; airStopAt = nil
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; v.animator().alphaValue = 0 }) { v.removeFromSuperview() }
+        win.makeFirstResponder(home)
     }
     @objc func goHomeAction() { goHome() }
     func goHome() {
