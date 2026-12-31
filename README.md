@@ -90,7 +90,7 @@ Any key or a click dismisses the screen until the next song.
 
 ## Related
 
-[SoloMini](https://github.com/Wei04827/solomini): turns a jailbroken iPad mini 2 into a desk console. Each project works without the other.
+[miniDuo](https://github.com/Wei04827/miniDuo): turns a jailbroken iPad mini 2 into a desk console. Each project works without the other.
 
 ## Credits
 
